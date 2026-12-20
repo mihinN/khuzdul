@@ -567,8 +567,9 @@ class TestXor:
     def test_xor_rdx_rdx(self):
         assert assemble("xor rdx, rdx\n") == b"\x48\x31\xD2"
 
-    def test_xor_eax_imm8(self):
-        assert assemble("xor eax, 0xFF\n") == b"\x83\xF0\xFF"
+    def test_xor_eax_positive_ff_is_not_minus_one(self):
+        assert assemble("xor eax, 0xFF\n") == b"\x81\xF0\xFF\x00\x00\x00"
+        assert assemble("xor eax, -1\n") == b"\x83\xF0\xFF"
 
     def test_xor_zeroing_no_nulls(self):
         # classic shellcode pattern — xor to zero without null bytes
@@ -921,3 +922,97 @@ class TestErrors:
     def test_invalid_immediate_size_raises(self):
         with pytest.raises(EncoderError):
             encode_immediate(0, 3)
+
+
+@pytest.mark.parametrize(("source", "expected"), [
+    ("add ebx, -129", "81 c3 7f ff ff ff"),
+    ("add ebx, -128", "83 c3 80"),
+    ("add ebx, 127", "83 c3 7f"),
+    ("add ebx, 128", "81 c3 80 00 00 00"),
+    ("and rax, 255", "48 81 e0 ff 00 00 00"),
+    ("or r8d, 128", "41 81 c8 80 00 00 00"),
+    ("cmp bx, 255", "66 81 fb ff 00"),
+    ("sub bl, 255", "80 eb ff"),
+])
+def test_immediate_sign_extension_depends_on_destination(source, expected):
+    assert assemble(source) == bytes.fromhex(expected)
+
+
+@pytest.mark.parametrize(("source", "expected"), [
+    ("mov ah, 1", "b4 01"),
+    ("mov spl, 1", "40 b4 01"),
+    ("mov sil, al", "40 88 c6"),
+    ("mov [rbx], dil", "40 88 3b"),
+    ("mov r8b, 1", "41 b0 01"),
+    ("mov r15w, r8w", "66 45 89 c7"),
+    ("mov r8d, r9d", "45 89 c8"),
+    ("mov r9, r10", "4d 89 d1"),
+    ("mov r12w, 0xabcd", "66 41 bc cd ab"),
+    ("mov r9, label\nlabel:", "49 b9 0a 00 00 00 00 00 00 00"),
+    ("start: mov eax, start", "b8 00 00 00 00"),
+    ("add r8b, r15b", "45 00 f8"),
+    ("xor al, [rbx]", "32 03"),
+    ("cmp r9b, [r12 + r10*4]", "47 3a 0c 94"),
+    ("or [r8], r9w", "66 45 09 08"),
+    ("inc bpl", "40 fe c5"),
+    ("dec r11w", "66 41 ff cb"),
+    ("neg ax", "66 f7 d8"),
+    ("not r8w", "66 41 f7 d0"),
+    ("mul bx", "66 f7 e3"),
+    ("imul r9w", "66 41 f7 e9"),
+    ("div cx", "66 f7 f1"),
+    ("idiv r15w", "66 41 f7 ff"),
+    ("shl eax", "d1 e0"),
+    ("shl al, 1", "d0 e0"),
+    ("shr spl, cl", "40 d2 ec"),
+    ("sar r8b, 3", "41 c0 f8 03"),
+    ("ror r15w, 2", "66 41 c1 cf 02"),
+    ("rol ax, cl", "66 d3 c0"),
+    ("push r8w", "66 41 50"),
+    ("pop r9w", "66 41 59"),
+    ("call r9", "41 ff d1"),
+    ("jmp r11", "41 ff e3"),
+])
+def test_register_widths_and_prefixes(source, expected):
+    assert assemble(source) == bytes.fromhex(expected)
+
+
+@pytest.mark.parametrize(("source", "expected"), [
+    ("mov eax, [0x1000]", "8b 04 25 00 10 00 00"),
+    ("mov eax, [0xffffffff]", "67 8b 04 25 ff ff ff ff"),
+    ("mov eax, [rip+0x1000]", "8b 05 00 10 00 00"),
+    ("mov eax, [rcx*4]", "8b 04 8d 00 00 00 00"),
+    ("mov eax, [ecx*4-8]", "67 8b 04 8d f8 ff ff ff"),
+    ("mov eax, [rbx+rsp]", "8b 04 1c"),
+    ("mov eax, [ebx+ecx*4+8]", "67 8b 44 8b 08"),
+    ("mov rax, [ebp]", "67 48 8b 45 00"),
+    ("mov r9d, [r12+r10*2]", "47 8b 0c 54"),
+    ("mov eax, [r13]", "41 8b 45 00"),
+    ("mov word [r12d], 1", "66 67 41 c7 04 24 01 00"),
+    ("mov eax, [r12*2]", "42 8b 04 65 00 00 00 00"),
+    ("mov eax, [rbx-129]", "8b 83 7f ff ff ff"),
+    ("mov eax, [rbx-128]", "8b 43 80"),
+    ("mov eax, [rbx+127]", "8b 43 7f"),
+    ("mov eax, [rbx+128]", "8b 83 80 00 00 00"),
+])
+def test_effective_address_bytes(source, expected):
+    assert assemble(source) == bytes.fromhex(expected)
+
+
+@pytest.mark.parametrize("source", [
+    "ret 16", "mov eax", "mov [rax], 1", "int", "pop 1", "push [rax]",
+    "call [rax]", "jmp [rax]", "jmp 1", "jne eax", "loop 1", "inc byte [rax]",
+    "neg [rax]", "imul eax, ebx, 4", "shl [rax], 1", "shl eax, ebx",
+    "mov ah, [r8]", "mov eax, [rsp*2]", "mov eax, [rbx+0x100000000]",
+])
+def test_no_encoding_reports_location_instead_of_losing_operands(source):
+    with pytest.raises(EncoderError) as caught:
+        assemble(f"nop\n  {source}\nret")
+    assert (caught.value.line, caught.value.column) == (2, 3)
+
+
+def test_loop_range_checked_only_after_sizing():
+    assert assemble("loop done\nresb 127\ndone: ret")[:2] == b"\xe2\x7f"
+    assert assemble("top: resb 126\nloop top")[-2:] == b"\xe2\x80"
+    with pytest.raises(EncoderError, match="out of short range"):
+        assemble("loop done\nresb 128\ndone: ret")
