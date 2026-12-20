@@ -67,7 +67,7 @@ No third-party dependencies for the assembler itself. `pytest` is used for the t
 ## Tests
 
 ```bash
-pytest tests/
+pytest test/
 ```
 
 ## Limitations
