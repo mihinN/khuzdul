@@ -1,15 +1,12 @@
 class Registers: 
     def __init__(self):
-        # hope to use named tuples, but not today 
-        # AL: Lower 4bits and AH for higher 4bits 
-        # FPC : Floating point control : MXCSR
-        # ELB : Extended Low Byte : 32bit
+        extended = tuple(f"R{n}" for n in range(8, 16))
         self.R_8 = ("AL", "AH", "BL", "BH", "CL", "CH", "DL", "DH")
-        self.ELB = ("SIL", "DIL", "BPL", "SPL", "R8B", "R9B", "R10B", "R11B", "R12B", "R13B", "R14B", "R15B")
-        self.R_16 = ("AX", "BX", "CX", "DX", "SI", "DI", "SP", "BP")
+        self.ELB = ("SIL", "DIL", "BPL", "SPL") + tuple(r + "B" for r in extended)
+        self.R_16 = ("AX", "BX", "CX", "DX", "SI", "DI", "SP", "BP") + tuple(r + "W" for r in extended)
         self.SEGMENT = ("CS", "DS", "SS", "FS", "GS")
-        self.R_32 = ("EAX", "EBX", "ECX", "EDX", "ESI", "EDI", "ESP", "EBP")
-        self.R_64 = ("RAX", "RBX", "RCX", "RDX", "RSI", "RDI", "RSP", "RBP")
+        self.R_32 = ("EAX", "EBX", "ECX", "EDX", "ESI", "EDI", "ESP", "EBP") + tuple(r + "D" for r in extended)
+        self.R_64 = ("RAX", "RBX", "RCX", "RDX", "RSI", "RDI", "RSP", "RBP") + extended
         self.FLAGS = ("ZF", "CF", "OF", "SF")
         self.RFLAGS = ("ZF", "CF", "OF", "SF")
         self.IP_16 = ("IP",)
