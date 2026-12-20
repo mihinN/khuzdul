@@ -43,13 +43,9 @@ class Tokens:
         self.column = column
 
     def __repr__(self):
-        return(
-            f"Token("
-            f"type= {self.type.name}, "
-            f"value= {self.value!r}", 
-            f"line= {self.line}", 
-            f"col= {self.column}", 
-            f")"
+        return (
+            f"Token(type={self.type.name}, value={self.value!r}, "
+            f"line={self.line}, column={self.column})"
         )
 
     def __eq__(self, other):
