@@ -8,12 +8,12 @@ class AssemblerError(Exception):
         )
  
  
-class LexerError(AssemblerError):
+class LexerError(AssemblerError, SyntaxError):
     """raised by lexer on unexpected character"""
     pass
  
  
-class ParserError(AssemblerError):
+class ParserError(AssemblerError, SyntaxError):
     """raised by parser on unexpected token"""
     pass
  
