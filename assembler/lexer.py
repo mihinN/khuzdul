@@ -1,9 +1,8 @@
+from assembler.error import LexerError
 from assembler.tokens import Tokens, TokensType
-from isa.instructions import Instructions
 from isa.registers import Registers
 
 _R = Registers()
-# testing features in the lexer 
 REGISTERS_CONTROL    = _R.CONTROL
 REGISTERS_DATA       = _R.R_8 + _R.R_16 + _R.R_32 + _R.R_64
 REGISTER_FLAGS       = _R.FLAGS + _R.RFLAGS
@@ -24,6 +23,18 @@ ALL_REGISTERS = set(
 
 SIZE = {"BYTE", "WORD", "DWORD", "QWORD"}
 
+_PUNCTUATION = {
+    "[": TokensType.LBRACKET, "]": TokensType.RBRACKET,
+    "+": TokensType.PLUS, "-": TokensType.MINUS, "*": TokensType.STAR,
+    ",": TokensType.COMMA, ":": TokensType.COLON,
+}
+
+_BASE_DIGITS = {
+    "x": "0123456789abcdefABCDEF",
+    "b": "01",
+    "o": "01234567",
+}
+
 DIRECTIVES = {
     "BITS", "SECTION", "GLOBAL", "EXTERN",
     "DB", "DW", "DD", "DQ",
@@ -39,119 +50,94 @@ DIRECTIVES = {
 class Lexer:
     def __init__(self, source: str):
         self.source = source
-        self.position = 0 # cursor position
+        self.position = 0
         self.line = 1
-        self.colmn = 1
+        self.column = 1
         self.tokens = []
 
-    def tokenize(self):
-        while not self._at_end():
-            self._scan_tokens()
-        self._add(TokensType.EOF, "")
-        return self.tokens
+    def tokenize(self) -> list[Tokens]:
+        if self.tokens and self.tokens[-1].type == TokensType.EOF:
+            return self.tokens
+        while True:
+            while self._peek() in " \t":
+                self._peek_advance()
+            self._token_column = self.column
+            if self._at_end():
+                self._add(TokensType.EOF, "")
+                return self.tokens
+            self._scan_token()
 
-    def _scan_tokens(self):
-        self._skip_whitespaces()
-        if self._at_end():
-            return
+    def _scan_token(self):
         ch = self._peek()
 
-        # mapping tokens with Tokentype : tokens.py , grabbing characters and moving forward in source
-        if ch == ";": self._comment()
-        elif ch == "\n": self._newline()
-        elif ch == "[": self._single(TokensType.LBRACKET)
-        elif ch == "]": self._single(TokensType.RBRACKET)
-        elif ch == "+": self._single(TokensType.PLUS)
-        elif ch == "-": self._single(TokensType.MINUS)
-        elif ch == "*": self._single(TokensType.STAR)
-        elif ch == ",": self._single(TokensType.COMMA)
-        elif ch == ":": self._single(TokensType.COLON)
-        elif ch == '"': self._string()
-        elif ch.isdigit(): self._number()
-        elif ch.isalpha() or ch in "_.": self._identifier()
+        if ch in _PUNCTUATION:
+            self._add(_PUNCTUATION[ch], self._peek_advance())
+        elif ch == ";":
+            self._comment()
+        elif ch in "\r\n":
+            self._newline()
+        elif ch == '"':
+            self._string()
+        elif ch.isdecimal():
+            self._number()
+        elif ch.isalpha() or ch in "_.":
+            self._identifier()
         else:
-            raise SyntaxError(
-                f"[{self.line}:{self.colmn}] unexpected '{ch}'"
-            )
-
-    # **** Scanner ****
-    # regx for loosers, we leave that in professional way
+            raise LexerError(f"unexpected '{ch}'", self.line, self.column)
 
     def _comment(self):
-        # checking comments
         start = self.position
-        while not self._at_end() and self._peek() != "\n":
+        while not self._at_end() and self._peek() not in "\r\n":
             self._peek_advance()
         self._add(TokensType.COMMENTS, self.source[start:self.position])
 
     def _newline(self):
-        # new line checking
-        self._peek_advance()
+        if self._peek_advance() == "\r" and self._peek() == "\n":
+            self._peek_advance()
         self._add(TokensType.NEWLINE, "\n")
         self.line += 1
-        self.colmn = 1
+        self.column = 1
 
     def _string(self):
         self._peek_advance()                     # skip opening "
         start = self.position
-        while not self._at_end() and self._peek() != '"':
+        while not self._at_end() and self._peek() not in '"\r\n':
             self._peek_advance()
-        if self._at_end():                       # ← AFTER the loop
-            raise SyntaxError(
-                f"[{self.line}:{self.colmn}] unterminated string"
-            )
+        if self._peek() != '"':
+            raise LexerError("unterminated string", self.line, self._token_column)
         value = self.source[start:self.position]
         self._peek_advance()                     # skip closing "
         self._add(TokensType.STRING, value)
 
     def _number(self):
-        # checking numbers
-        # start -> number_type -> if_0x -> if_0b -> if_0o -> if_decimal -> if_float
-        # what about negative numbers ?? we decide negative numbers in the parser
-        # finalize the tokentype : Integer or Float
-        start  = self.position
+        start = self.position
         prefix = self._peek_next().lower()
 
-        if self._peek() == "0" and prefix in "xbo":
-            self._peek_advance(); self._peek_advance()  # skip 0x/0b/0o
-
-            if prefix == "x":
-                while not self._at_end() and self._peek() in "0123456789abcdefABCDEF":
-                    self._peek_advance()
-            elif prefix == "b":
-                while not self._at_end() and self._peek() in "01":
-                    self._peek_advance()
-            elif prefix == "o":
-                while not self._at_end() and self._peek() in "01234567":
-                    self._peek_advance()
-
-            self._add(TokensType.INTEGER, self.source[start:self.position])
-            return
-
-        # decimal / float
-        while not self._at_end() and self._peek().isdigit():
+        if self._peek() == "0" and prefix in _BASE_DIGITS:
             self._peek_advance()
-
-        if not self._at_end() and self._peek() == "." and self._peek_next().isdigit():
-            self._peek_advance()                 # consume "."
-            while not self._at_end() and self._peek().isdigit():
+            self._peek_advance()
+            digits = _BASE_DIGITS[prefix]
+            if self._peek() not in digits:
+                raise LexerError(f"expected digits after 0{prefix}", self.line, self._token_column)
+            while self._peek() in digits:
                 self._peek_advance()
-            self._add(TokensType.FLOAT, self.source[start:self.position])
-            return
+        else:
+            while self._peek().isdecimal():
+                self._peek_advance()
+            if self._peek() == "." and self._peek_next().isdecimal():
+                self._peek_advance()
+                while self._peek().isdecimal():
+                    self._peek_advance()
+                self._add(TokensType.FLOAT, self.source[start:self.position])
+                return
 
+        # Do not split a malformed literal such as 0b102 into two integers.
+        if self._peek().isalnum() or self._peek() == "_":
+            raise LexerError(f"invalid digit '{self._peek()}' in integer", self.line, self.column)
         self._add(TokensType.INTEGER, self.source[start:self.position])
 
     def _identifier(self):
-        # identifier : this is for word like tokens like : ".section/.SECTION , MOV , SUB , main: , first_name, label_1"
-        # get_word -> consuming_all_characters -> extract_uppercase (uppercase for comparision)
-        """
-        decision tree
-        is_it_register ? -> EAX, RBX, AH, AL
-        is_it_size_hint ? -> "BYTE",WORD , DWORD
-        is_it_directive ? -> DB , SECTION , GLOBAL
-        label_or_what ? -> followed by ":"
-        NONE -> MNEMONIC or ??
-        """
+        """Preserve label spelling and normalize other identifiers for lookup."""
         start = self.position
         while not self._at_end() and (
             self._peek().isalnum() or self._peek() in "_$."
@@ -172,37 +158,21 @@ class Lexer:
         else:
             self._add(TokensType.MNEMONIC, upper)
 
-    # **** helper functions ****
+    def _add(self, kind: TokensType, value: str):
+        self.tokens.append(Tokens(kind, value, self.line, self._token_column))
 
-    def _skip_whitespaces(self):
-        while not self._at_end() and self._peek() in " \t\r":
-            # we leave "\n" because in asm newlines are important
-            self._peek_advance()
-
-    def _single(self, type: TokensType):
-        # for single charcters , grab the character and moves to the forward
-        self._add(type, self._peek_advance())
-
-    def _add(self, type: TokensType, value: str):
-        # package into tokens and store it
-        self.tokens.append(Tokens(type, value, self.line, self.colmn))
-
-    # Lookahead patterns
     def _peek(self):
-        # print("return current character , no move")
         return "\0" if self._at_end() else self.source[self.position]
 
     def _peek_next(self):
-        # print("return next character")
         if self.position + 1 >= len(self.source):
             return "\0"
         return self.source[self.position + 1]
 
     def _peek_advance(self):
-        # print("return current character and mov position to the forward")
         ch = self.source[self.position]
         self.position += 1
-        self.colmn += 1
+        self.column += 1
         return ch
 
     def _at_end(self):
