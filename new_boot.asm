@@ -16,6 +16,6 @@ _start:
     hlt             
     jmp .hang       
 
-; Hardcoded padding instead of NASM math:
-resb 492  
+; The fixed near jump brings the code to 20 bytes. Put the signature at 510.
+resb 490
 dw 0xAA55
