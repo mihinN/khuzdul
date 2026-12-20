@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "khuzdul"
 version = "0.1.0a1"
 description = "A strict, zero-abstraction two-pass x86-64 assembler"
-readme = "README.md"
+readme = "readme.md"
 requires-python = ">=3.10"
 authors = [
     { name = "mihinN", email = "39882449+mihinN@users.noreply.github.com"}
@@ -18,12 +18,12 @@ dev = [
 ]
 
 [project.scripts]
-khuzdul = "khuzdul:main"
+khuzdul = "assembler.cli:main"
 
 [tool.setuptools]
 packages = ["assembler", "isa"]
-py-modules = ["khuzdul"]
 
 [tool.pytest.ini_options]
 addopts = "-v"
 testpaths = ["test"]
+python_files = ["test_*.py", "*_test.py", "*_test_*.py"]
